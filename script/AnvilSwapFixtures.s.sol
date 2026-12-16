@@ -117,8 +117,10 @@ contract AnvilSwapFixtures is Script {
     }
 
     function _seed(Fixture memory f, MockERC20 a, MockERC20 b) internal {
-        a.approve(f.router, type(uint256).max);
-        b.approve(f.router, type(uint256).max);
+        a.transfer(f.caller, 1e24);
+        b.transfer(f.caller, 1e24);
+        SwapCaller(f.caller).approveToken(address(a), f.router, type(uint256).max);
+        SwapCaller(f.caller).approveToken(address(b), f.router, type(uint256).max);
         PoolModifyLiquidityTest liq = new PoolModifyLiquidityTest(IPoolManager(f.manager));
         a.approve(address(liq), type(uint256).max);
         b.approve(address(liq), type(uint256).max);
