@@ -1,7 +1,7 @@
 # EndsLimitHook — calibrated dynamic-fee design
 
 Date: 2026-12-16
-Status: draft for review (no code changes yet)
+Status: implemented and verified (2026-12-16)
 Scope: replaces the "reverse fill ≤ edge" behavior of the current EndsLimitHook with fee gating; band geometry and forced init stay.
 
 ## 1. Goal / non-goal
@@ -216,11 +216,11 @@ Conclusion: no flash-loan path can drain the hook or break the calibrated pricin
 - **Protocol fee**: if the PoolManager owner enables a protocol fee, `swapFee = calculateSwapFee(lpFee)` (`Pool.sol:307`) differs slightly from the nominal override; calibration becomes approximate. Default is 0 and policy is out of scope.
 - **Admin**: one-time `configureRange`; owner key is trusted as today; no mid-swap reconfiguration.
 
-## 12. Open questions for reviewer (defaults chosen)
+## 12. Reviewer defaults (accepted for v1)
 
-1. Accept §7.3 boundary fee-flip as residual risk in v1 (default: accept; document + split guidance + tests), or require one of: threshold buffer, forced-split revert, hook-owned liquidity?
-2. Allow mid-band LP on the exact range `[buyUpper, sellLower]` (default: yes).
-3. Parameter bounds: `calibratedFeePips <= 900_000`, `normalFeePips < calibratedFeePips` (default: as stated).
+1. Boundary fee-flip (§7.3) accepted as a documented residual risk, with split guidance and tests.
+2. Mid-band LP is allowed on the exact range `[buyUpper, sellLower]`.
+3. Bounds enforced: `calibratedFeePips <= 900_000`, `normalFeePips < calibratedFeePips`.
 
 ## 13. Test plan (implementation phase)
 
@@ -269,3 +269,4 @@ Conclusion: no flash-loan path can drain the hook or break the calibrated pricin
   - Major: boundary-flip profit model understated JIT LP amplification. Resolved: §7.3 and §10 now include JIT add/remove fee capture; nudge cost with mid liquidity stated as round trip (~2×normalFee×mid notional + slippage); mitigation notes JIT captures only the sliver when split.
   - Minor: split swap A amount-exhaustion caveat added (§7.2); `PriceLimitAlreadyExceeded` limit-equals-current caveat added; multi-swap-in-one-unlock re-evaluation row added to §10; `updateDynamicLPFee` never called / stored fee 0 note added (I1, §10, §11); protocol-fee `swapFee = calculateSwapFee(lpFee)` approximation note added (§6, §11, tests); line refs corrected (`Pool.sol:310-316`, `LPFeeLibrary.sol:51-56`); `humanFromTick` flooring vs Q96 calibration noted (§11).
 - 2026-12-16 self-review #2: re-checked revised spec for internal consistency (formula, fee table, boundary states, split limits, invariants, tests, flash table); no placeholders left. No code changes made; awaiting user review before writing-plans.
+- 2026-12-16 implementation complete: Tasks 1–5 implemented; `forge build` and `forge test` pass (65 tests across 8 suites); stress fuzz 500 runs mapping / 2000 runs calibration pass. Anvil end-to-end (`scripts/anvil-swap-verify.sh`) confirms normal fee `3000` on low-zone sell and calibrated fee `270200` on reverse buy. Post-implementation independent review #2 found 3 Important follow-ups, all resolved: vacuous stored-fee test now reads the fresh hook (plus event / `AlreadyConfigured` / zero-normal-fee tests), calibration assertions now pin the exact Q96 formula and low-raw-price anchors, and mapping fuzz covers tick spacings 10/60/120/200 for full and partial traversals; obsolete `AnvilSwapSuccess` was removed and the fixture/script now pass fees and spacing without hardcoded expectations. Minor cleanups: spec status/defaults, stale reverse-fill wording, dead test variables, `sqrtPriceFromHuman` overflow guard.

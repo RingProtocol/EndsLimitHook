@@ -158,7 +158,7 @@ contract BoundaryTest is EndToEndBase {
         console2.log("tickAfter", int256(_slotTick()));
     }
 
-    /// After exhausting buy band to ~2500, reverse (user buys ETH back) can climb toward buyUpper (reverse fill ≤ edge).
+    /// After exhausting buy band to ~2500, a reverse upward fill climbs toward buyUpper at the calibrated fee.
     function test_boundary_reverseFill_buyBand_climbsTowardInit() public {
         _addBuyBand(_buyLiq(30_000 ether));
         _swap(true, -int256(1e24), TickMath.getSqrtPriceAtTick(buyLower));

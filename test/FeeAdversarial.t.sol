@@ -87,18 +87,14 @@ contract FeeAdversarialTest is EndToEndBase {
             ""
         );
 
-        (uint256 growth0Before, uint256 growth1Before) =
-            manager.getFeeGrowthInside(endsKey.toId(), sellLower, sellUpper);
+        (, uint256 growth1Before) = manager.getFeeGrowthInside(endsKey.toId(), sellLower, sellUpper);
 
         _swap(true, -int256(1e30), _pBuyUpper() - 1);
 
         (uint24 victimFee,) = _swapAndMeasure(false, -int256(1e30), _pSellUpper());
         assertEq(victimFee, calFee, "victim overcharged by flip");
 
-        (uint256 growth0After, uint256 growth1After) =
-            manager.getFeeGrowthInside(endsKey.toId(), sellLower, sellUpper);
-        growth0After;
-        growth0Before;
+        (, uint256 growth1After) = manager.getFeeGrowthInside(endsKey.toId(), sellLower, sellUpper);
         uint256 feeGrowthDelta1 = growth1After - growth1Before;
         uint256 jitFee1 = FullMath.mulDiv(jitLiq, feeGrowthDelta1, uint256(1) << 128);
         assertGt(jitFee1, 0, "JIT LP captured token1 fees");

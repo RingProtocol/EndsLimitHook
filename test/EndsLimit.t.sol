@@ -6,7 +6,7 @@ import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
-import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -23,6 +23,20 @@ contract EndsLimitTest is EndToEndBase {
     uint256 internal constant P_HIGH = 3500;
 
     uint160 internal hookNonce = 1;
+
+    event RangeConfigured(
+        PoolId indexed id,
+        uint256 pLow,
+        uint256 pHigh,
+        uint16 edgeBps,
+        uint160 initSqrtPriceX96,
+        int24 buyLower,
+        int24 buyUpper,
+        int24 sellLower,
+        int24 sellUpper,
+        uint24 normalFeePips,
+        uint24 calibratedFeePips
+    );
 
     function setUp() public {
         _setUpPool(P_LOW, P_HIGH);
@@ -143,12 +157,54 @@ contract EndsLimitTest is EndToEndBase {
 
     function test_configure_storesFees() public {
         (EndsLimitHook hk, PoolKey memory key) = _freshHook();
+        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, NORMAL_FEE_PIPS);
         uint24 expectedCal =
             BandTicks.calibratedFeePips(buyLower, buyUpper, sellLower, sellUpper);
-        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, NORMAL_FEE_PIPS);
-        (uint24 normalStored, uint24 calStored) = _storedFees();
+        uint24 normalStored;
+        uint24 calStored;
+        (,,, normalStored, calStored,,,,,,) = hk.bands(key.toId());
         assertEq(normalStored, NORMAL_FEE_PIPS);
         assertEq(calStored, expectedCal);
+    }
+
+    function test_configure_rejectsSecondConfigure() public {
+        (EndsLimitHook hk, PoolKey memory key) = _freshHook();
+        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, NORMAL_FEE_PIPS);
+        vm.expectRevert(EndsLimitHook.AlreadyConfigured.selector);
+        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, NORMAL_FEE_PIPS);
+    }
+
+    function test_configure_acceptsZeroNormalFee() public {
+        (EndsLimitHook hk, PoolKey memory key) = _freshHook();
+        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, 0);
+        uint24 normalStored;
+        uint24 calStored;
+        (,,, normalStored, calStored,,,,,,) = hk.bands(key.toId());
+        assertEq(normalStored, 0);
+        assertEq(calStored, BandTicks.calibratedFeePips(buyLower, buyUpper, sellLower, sellUpper));
+    }
+
+    function test_configure_emitsRangeConfigured() public {
+        (EndsLimitHook hk, PoolKey memory key) = _freshHook();
+        (int24 bl, int24 bu, int24 sl, int24 su, uint160 expectedInit) =
+            BandTicks.bandsFromRange(P_LOW, P_HIGH, EDGE_BPS, SPACING);
+        uint24 expectedCal = BandTicks.calibratedFeePips(bl, bu, sl, su);
+
+        vm.expectEmit(true, false, false, true, address(hk));
+        emit RangeConfigured(
+            key.toId(),
+            P_LOW,
+            P_HIGH,
+            EDGE_BPS,
+            expectedInit,
+            bl,
+            bu,
+            sl,
+            su,
+            NORMAL_FEE_PIPS,
+            expectedCal
+        );
+        hk.configureRange(key, P_LOW, P_HIGH, EDGE_BPS, NORMAL_FEE_PIPS);
     }
 
     function test_configure_storesThresholds() public {

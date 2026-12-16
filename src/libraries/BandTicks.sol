@@ -20,6 +20,7 @@ library BandTicks {
 
     function sqrtPriceFromHuman(uint256 price) internal pure returns (uint160) {
         require(price > 0, "price=0");
+        require(price < (uint256(1) << 64), "price too high");
         uint256 ratioX192 = price << 192;
         uint256 root = FixedPointMathLib.sqrt(ratioX192);
         require(root <= type(uint160).max, "sqrt overflow");

@@ -214,8 +214,31 @@ contract FeeScheduleTest is EndToEndBase {
         _addBuyBand(_buyLiq(50_000 ether));
         _addSellBand(_sellLiq(5 ether));
         _swap(true, -int256(1e30), _pBuyLower());
-        (uint24 fee,) = _swapAndMeasure(false, int256(1e15), _pBuyUpper());
+        (uint24 fee, BalanceDelta delta) = _swapAndMeasure(false, int256(1e15), _pBuyUpper());
         assertEq(fee, calFee, "exact-out from below buyUpper calibrated");
+
+        uint256 token0Out = uint256(int256(delta.amount0()));
+        uint256 token1In = uint256(-int256(delta.amount1()));
+        uint256 effX18 = (token1In * 1e18) / token0Out;
+        uint256 lowEdge = BandTicks.humanFromTick(sellLower) * 1e18;
+        uint256 highEdge = BandTicks.humanFromTick(sellUpper) * 1e18;
+        assertGt(effX18, (lowEdge * 99) / 100, "exact-out effective above widened sellLower");
+        assertLt(effX18, (highEdge * 101) / 100, "exact-out effective below widened sellUpper");
+    }
+
+    function test_exactOut_highDown_calibratedFeeAndBand() public {
+        _addSellBand(_sellLiq(5 ether));
+        _swap(false, -int256(1e30), _pSellUpper());
+        (uint24 fee, BalanceDelta delta) = _swapAndMeasure(true, int256(1e15), _pSellLower());
+        assertEq(fee, calFee, "exact-out from above sellLower calibrated");
+
+        uint256 token0In = uint256(-int256(delta.amount0()));
+        uint256 token1Out = uint256(int256(delta.amount1()));
+        uint256 effX18 = (token1Out * 1e18) / token0In;
+        uint256 lowEdge = BandTicks.humanFromTick(buyLower) * 1e18;
+        uint256 highEdge = BandTicks.humanFromTick(buyUpper) * 1e18;
+        assertGt(effX18, (lowEdge * 99) / 100, "exact-out effective above widened buyLower");
+        assertLt(effX18, (highEdge * 101) / 100, "exact-out effective below widened buyUpper");
     }
 
     function test_overrideAlwaysApplied_storedLpFeeZero() public {

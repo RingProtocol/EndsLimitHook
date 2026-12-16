@@ -24,7 +24,7 @@ Fee behavior superseded by `2026-12-16-calibrated-dynamic-fee-design.md`: pool u
 **Forced init**: `sqrtPrice = atTick(buyUpper)` ≡ `pLow*(1+edge)` (e.g. 2550).  
 At init, buy-band LP is ~100% USDT. As users sell ETH into the band, price falls toward `pLow` (2500). When the band’s USDT is exhausted, price is at/below **buyLower ≈ 2500** and the position is ~100% ETH (dust USDT only) — **not** stuck at 2550.
 
-**Why no end directional gates:** one-way rules re-deadlock after a partial fill. Geometry (ends-only + empty middle) bounds fill prices; reverse fill ≤ edge. Optional ops: after buy-band fills, withdraw ETH and move it to the sell band.
+**Why no end directional gates:** one-way rules re-deadlock after a partial fill. Geometry (ends-only + empty middle) bounds fill prices; reverse fills are repriced by the calibrated dynamic fee (see `2026-12-16-calibrated-dynamic-fee-design.md`). Optional ops: after buy-band fills, withdraw ETH and move it to the sell band.
 
 ## Lifecycle
 
@@ -37,4 +37,4 @@ At init, buy-band LP is ~100% USDT. As users sell ETH into the band, price falls
 - Stale mid init is impossible (forced buy-anchor).
 - CEX below buy band → arb sells ETH into bid; exposure capped by band width.
 - Crossing middle fills nothing (no LP).
-- Reverse fill if price revisits a filled band: lose the strategy leg inside ≤2% edge, not unbounded IL across the whole range.
+- Reverse fill if price revisits a filled band: charged the calibrated dynamic fee so the effective price maps to the opposite band anchor; no unbounded IL across the whole range.

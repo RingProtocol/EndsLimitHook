@@ -690,6 +690,8 @@ Replace `test_cannotAddMiddleLiquidity_inAttackTx` with:
 
 `script/AnvilSwapSuccess.s.sol`: add `import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";` and change both `fee: 3000` occurrences to `fee: LPFeeLibrary.DYNAMIC_FEE_FLAG`.
 
+Implementation note: `script/AnvilSwapSuccess.s.sol` was removed because the single-pool `scripts/anvil-swap-verify.sh` now performs and asserts both swaps.
+
 `script/AnvilSwapVerify.s.sol`: replace the second log line with:
 
 ```solidity

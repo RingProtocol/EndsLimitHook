@@ -51,6 +51,9 @@ contract AnvilSwapFixtures is Script {
         uint256 initSqrt;
         uint256 sellLim;
         uint256 buyLim;
+        uint24 normalFee;
+        uint24 calFee;
+        int24 spacing;
     }
 
     function run() external {
@@ -114,6 +117,9 @@ contract AnvilSwapFixtures is Script {
         f.initSqrt = uint256(initSqrt);
         f.sellLim = uint256(TickMath.getSqrtPriceAtTick(su)) + 1;
         f.buyLim = uint256(TickMath.getSqrtPriceAtTick(bl));
+        f.normalFee = NORMAL_FEE_PIPS;
+        f.calFee = BandTicks.calibratedFeePips(bl, bu, sl, su);
+        f.spacing = SPACING;
     }
 
     function _seed(Fixture memory f, MockERC20 a, MockERC20 b) internal {
@@ -180,5 +186,8 @@ contract AnvilSwapFixtures is Script {
         console2.log(string.concat("FIX_", label, "_initSqrt"), f.initSqrt);
         console2.log(string.concat("FIX_", label, "_sellLim"), f.sellLim);
         console2.log(string.concat("FIX_", label, "_buyLim"), f.buyLim);
+        console2.log(string.concat("FIX_", label, "_normalFee"), uint256(f.normalFee));
+        console2.log(string.concat("FIX_", label, "_calFee"), uint256(f.calFee));
+        console2.log(string.concat("FIX_", label, "_spacing"), int256(f.spacing));
     }
 }

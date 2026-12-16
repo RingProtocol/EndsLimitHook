@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {BandTicks} from "../src/libraries/BandTicks.sol";
 
@@ -12,6 +13,10 @@ contract CalibrationTest is Test {
         returns (int24, int24, int24, int24, uint160)
     {
         return BandTicks.bandsFromRange(pLow, pHigh, edgeBps, spacing);
+    }
+
+    function sqrtExternal(uint256 price) external pure returns (uint160) {
+        return BandTicks.sqrtPriceFromHuman(price);
     }
 
     function test_workedExample_feeAndTicks() public pure {
@@ -34,6 +39,31 @@ contract CalibrationTest is Test {
         uint24 fee = BandTicks.calibratedFeePips(bl, bu, sl, su);
         assertGt(fee, 0);
         assertLe(fee, 900_000);
+        uint256 exactFee =
+            1_000_000 - FullMath.mulDiv(uint256(buyAnchor), 1_000_000, uint256(sellAnchor));
+        assertEq(uint256(fee), exactFee);
+    }
+
+    function test_lowRawPrice_negativeTicks_q96AnchorsExact() public pure {
+        // Tiny raw token1/token0 prices (low-decimal quote) sit at negative ticks.
+        int24 bl = -200_000;
+        int24 bu = -199_800;
+        int24 sl = -180_000;
+        int24 su = -179_800;
+        uint160 buyAnchor = BandTicks.anchorQ96(bl, bu);
+        uint160 sellAnchor = BandTicks.anchorQ96(sl, su);
+        assertGt(buyAnchor, 0);
+        assertGt(sellAnchor, buyAnchor);
+        uint24 fee = BandTicks.calibratedFeePips(bl, bu, sl, su);
+        uint256 exactFee =
+            1_000_000 - FullMath.mulDiv(uint256(buyAnchor), 1_000_000, uint256(sellAnchor));
+        assertEq(uint256(fee), exactFee);
+        assertLe(fee, 900_000);
+    }
+
+    function test_sqrtPriceFromHuman_rejectsOverflow() public {
+        vm.expectRevert("price too high");
+        this.sqrtExternal(uint256(1) << 64);
     }
 
     function test_bandsFromRange_strictOrdering_requiresPositiveMidBand() public {
@@ -63,6 +93,9 @@ contract CalibrationTest is Test {
 
         uint24 fee = BandTicks.calibratedFeePips(bl, bu, sl, su);
         assertGt(fee, 0);
-        assertLe(fee, 1_000_000);
+        assertLe(fee, 900_000);
+        uint256 exactFee =
+            1_000_000 - FullMath.mulDiv(uint256(buyAnchor), 1_000_000, uint256(sellAnchor));
+        assertEq(uint256(fee), exactFee);
     }
 }

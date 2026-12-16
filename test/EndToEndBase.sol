@@ -59,6 +59,10 @@ abstract contract EndToEndBase is Test {
     int24 internal sellUpper;
 
     function _setUpPool(uint256 pLow, uint256 pHigh) internal {
+        _setUpPoolAt(pLow, pHigh, EDGE_BPS, SPACING);
+    }
+
+    function _setUpPoolAt(uint256 pLow, uint256 pHigh, uint16 edgeBps, int24 spacing) internal {
         pLowHuman = pLow;
         pHighHuman = pHigh;
 
@@ -82,18 +86,18 @@ abstract contract EndToEndBase is Test {
         hook = EndsLimitHook(hookAddr);
 
         (buyLower, buyUpper, sellLower, sellUpper, initSqrt) =
-            BandTicks.bandsFromRange(pLow, pHigh, EDGE_BPS, SPACING);
+            BandTicks.bandsFromRange(pLow, pHigh, edgeBps, spacing);
 
         endsKey = PoolKey({
             currency0: currency0,
             currency1: currency1,
             fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
-            tickSpacing: SPACING,
+            tickSpacing: spacing,
             hooks: IHooks(hookAddr)
         });
 
         // configure BEFORE initialize — init price is forced to pLow*(1+edge)
-        hook.configureRange(endsKey, pLow, pHigh, EDGE_BPS, NORMAL_FEE_PIPS);
+        hook.configureRange(endsKey, pLow, pHigh, edgeBps, NORMAL_FEE_PIPS);
         manager.initialize(endsKey, initSqrt);
     }
 
