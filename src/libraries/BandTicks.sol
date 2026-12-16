@@ -10,6 +10,7 @@ import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 library BandTicks {
     uint16 internal constant MAX_EDGE_BPS = 200; // 2%
     uint16 internal constant MIN_RANGE_BPS = 500; // 5% width
+    uint256 internal constant Q96 = 2 ** 96;
 
     error BadSpacing();
     error BadWidth();
@@ -57,6 +58,24 @@ library BandTicks {
         return (pLow * (10_000 + edgeBps)) / 10_000;
     }
 
+    /// @notice Q96-scaled geometric mean of band-edge sqrt prices: `sqrt(P(lo)*P(hi)) * 2^96`.
+    function anchorQ96(int24 tickLower, int24 tickUpper) internal pure returns (uint160) {
+        uint160 sqrtLower = TickMath.getSqrtPriceAtTick(tickLower);
+        uint160 sqrtUpper = TickMath.getSqrtPriceAtTick(tickUpper);
+        return uint160(FullMath.mulDiv(uint256(sqrtLower), uint256(sqrtUpper), Q96));
+    }
+
+    /// @notice Calibrated fee pips: `1_000_000 - floor(A_buyQ96 * 1_000_000 / A_sellQ96)`.
+    function calibratedFeePips(int24 buyLower, int24 buyUpper, int24 sellLower, int24 sellUpper)
+        internal
+        pure
+        returns (uint24)
+    {
+        uint256 buyAnchorQ96 = anchorQ96(buyLower, buyUpper);
+        uint256 sellAnchorQ96 = anchorQ96(sellLower, sellUpper);
+        return uint24(1_000_000 - FullMath.mulDiv(buyAnchorQ96, 1_000_000, sellAnchorQ96));
+    }
+
     /// @notice Buy band `[pLow, pLow*(1+edge)]`, sell band `[pHigh*(1-edge), pHigh]`.
     /// Init sqrt is `getSqrtPriceAtTick(buyUpper)` so the pool starts at the buy/middle boundary.
     function bandsFromRange(uint256 pLow, uint256 pHigh, uint16 edgeBps, int24 spacing)
@@ -84,7 +103,7 @@ library BandTicks {
         sellUpper = floorToSpacing(tickFromHuman(pHigh), spacing);
         if (sellUpper <= sellLower) sellUpper = sellLower + spacing;
 
-        if (!(buyLower < buyUpper && sellLower < sellUpper && buyUpper <= sellLower)) revert BandOrder();
+        if (!(buyLower < buyUpper && buyUpper < sellLower && sellLower < sellUpper)) revert BandOrder();
 
         initSqrtPriceX96 = TickMath.getSqrtPriceAtTick(buyUpper);
     }
