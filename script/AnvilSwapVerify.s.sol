@@ -8,6 +8,6 @@ import {Script, console2} from "forge-std/Script.sol";
 contract AnvilSwapVerify is Script {
     function run() external pure {
         console2.log("Use AnvilSwapFixtures + anvil-swap-verify.sh + AnvilSwapSuccess");
-        console2.log("configureRange/placeBuy/placeSell removed: first addLiquidity records range");
+        console2.log("configureRange takes normalFeePips; pools use LPFeeLibrary.DYNAMIC_FEE_FLAG");
     }
 }

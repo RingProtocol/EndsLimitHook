@@ -2,12 +2,15 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolManager} from "@uniswap/v4-core/src/PoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
@@ -37,6 +40,7 @@ abstract contract EndToEndBase is Test {
     );
     int24 internal constant SPACING = 60;
     uint16 internal constant EDGE_BPS = 200;
+    uint24 internal constant NORMAL_FEE_PIPS = 3000;
 
     IPoolManager internal manager;
     PoolModifyLiquidityTest internal modifyLiquidityRouter;
@@ -83,13 +87,13 @@ abstract contract EndToEndBase is Test {
         endsKey = PoolKey({
             currency0: currency0,
             currency1: currency1,
-            fee: 3000,
+            fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
             tickSpacing: SPACING,
             hooks: IHooks(hookAddr)
         });
 
         // configure BEFORE initialize — init price is forced to pLow*(1+edge)
-        hook.configureRange(endsKey, pLow, pHigh, EDGE_BPS);
+        hook.configureRange(endsKey, pLow, pHigh, EDGE_BPS, NORMAL_FEE_PIPS);
         manager.initialize(endsKey, initSqrt);
     }
 
@@ -142,6 +146,58 @@ abstract contract EndToEndBase is Test {
 
     function _slotSqrt() internal view returns (uint160 sqrtP) {
         (sqrtP,,,) = manager.getSlot0(endsKey.toId());
+    }
+
+    function _addMidBand(uint128 liquidity) internal {
+        modifyLiquidityRouter.modifyLiquidity(
+            endsKey,
+            ModifyLiquidityParams({
+                tickLower: buyUpper,
+                tickUpper: sellLower,
+                liquidityDelta: int256(uint256(liquidity)),
+                salt: bytes32("MID")
+            }),
+            ""
+        );
+    }
+
+    function _midLiq(uint256 quoteIn) internal view returns (uint128) {
+        return BandTicks.liquidityForAmount1(
+            TickMath.getSqrtPriceAtTick(buyUpper), TickMath.getSqrtPriceAtTick(sellLower), quoteIn
+        );
+    }
+
+    function _midPosLiq() internal view returns (uint128 liq) {
+        (liq,,) = manager.getPositionInfo(
+            endsKey.toId(), address(modifyLiquidityRouter), buyUpper, sellLower, bytes32("MID")
+        );
+    }
+
+    function _storedFees() internal view returns (uint24 normalFee, uint24 calibratedFee) {
+        (,,, normalFee, calibratedFee,,,,,,) = hook.bands(endsKey.toId());
+    }
+
+    function _swapAndMeasure(bool zeroForOne, int256 amountSpecified, uint160 limit)
+        internal
+        returns (uint24 fee, BalanceDelta delta)
+    {
+        vm.recordLogs();
+        delta = swapRouter.swap(
+            endsKey,
+            SwapParams({zeroForOne: zeroForOne, amountSpecified: amountSpecified, sqrtPriceLimitX96: limit}),
+            PoolSwapTest.TestSettings({takeClaims: false, settleUsingBurn: false}),
+            ""
+        );
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bytes32 swapTopic = keccak256("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)");
+        for (uint256 i = logs.length; i > 0; i--) {
+            if (logs[i - 1].topics.length > 0 && logs[i - 1].topics[0] == swapTopic) {
+                (,,,,, fee) =
+                    abi.decode(logs[i - 1].data, (int128, int128, uint160, uint128, int24, uint24));
+                return (fee, delta);
+            }
+        }
+        revert("Swap event not found");
     }
 
     function _swap(bool zeroForOne, int256 amountSpecified, uint160 limit) internal {

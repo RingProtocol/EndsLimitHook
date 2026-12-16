@@ -62,8 +62,12 @@ contract FlashTest is EndToEndBase {
         console2.log("quoteLost", quoteBefore - quoteAfter);
     }
 
-    /// Flash/atomic attacker still cannot add middle LP.
-    function test_cannotAddMiddleLiquidity_inAttackTx() public {
+    /// Attack tx may add only exact middle band; partial mid ranges still revert.
+    function test_onlyExactMiddleBandLiquidityAllowed_inAttackTx() public {
+        uint128 mid = _midLiq(10_000 ether);
+        _addMidBand(mid);
+        assertEq(_midPosLiq(), mid);
+
         vm.expectRevert();
         modifyLiquidityRouter.modifyLiquidity(
             endsKey,

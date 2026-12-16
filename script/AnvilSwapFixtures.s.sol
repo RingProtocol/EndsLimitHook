@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolManager} from "@uniswap/v4-core/src/PoolManager.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
@@ -33,7 +34,24 @@ contract AnvilSwapFixtures is Script {
     );
     uint16 constant EDGE_BPS = 200;
     int24 constant SPACING = 60;
+    uint24 constant NORMAL_FEE_PIPS = 3000;
     address constant CREATE2 = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+
+    struct Fixture {
+        address manager;
+        address hook;
+        address router;
+        address caller;
+        address c0;
+        address c1;
+        int24 buyLower;
+        int24 buyUpper;
+        int24 sellLower;
+        int24 sellUpper;
+        uint256 initSqrt;
+        uint256 sellLim;
+        uint256 buyLim;
+    }
 
     function run() external {
         uint256 pk = vm.envOr("PRIVATE_KEY", uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80));
@@ -52,6 +70,15 @@ contract AnvilSwapFixtures is Script {
     }
 
     function _one(string memory label, address owner, Currency c0, Currency c1, MockERC20 a, MockERC20 b) internal {
+        Fixture memory f;
+        f.c0 = Currency.unwrap(c0);
+        f.c1 = Currency.unwrap(c1);
+        _deployInfra(f, owner);
+        _seed(f, a, b);
+        _log(label, f);
+    }
+
+    function _deployInfra(Fixture memory f, address owner) internal {
         PoolManager manager = new PoolManager(owner);
         (address hookAddr, bytes32 salt) = HookMiner.find(
             CREATE2, FLAGS, type(EndsLimitHookFix).creationCode, abi.encode(address(manager), owner)
@@ -59,25 +86,62 @@ contract AnvilSwapFixtures is Script {
         EndsLimitHookFix hook = new EndsLimitHookFix{salt: salt}(IPoolManager(address(manager)), owner);
         require(address(hook) == hookAddr, "hook salt");
 
-        PoolModifyLiquidityTest liq = new PoolModifyLiquidityTest(IPoolManager(address(manager)));
         PoolSwapTest swapRouter = new PoolSwapTest(IPoolManager(address(manager)));
         SwapCaller caller = new SwapCaller(swapRouter);
 
-        a.approve(address(liq), type(uint256).max);
-        b.approve(address(liq), type(uint256).max);
-        a.approve(address(swapRouter), type(uint256).max);
-        b.approve(address(swapRouter), type(uint256).max);
-
         PoolKey memory key = PoolKey({
-            currency0: c0, currency1: c1, fee: 3000, tickSpacing: SPACING, hooks: IHooks(hookAddr)
+            currency0: Currency.wrap(f.c0),
+            currency1: Currency.wrap(f.c1),
+            fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+            tickSpacing: SPACING,
+            hooks: IHooks(hookAddr)
         });
 
         (int24 bl, int24 bu, int24 sl, int24 su, uint160 initSqrt) =
             BandTicks.bandsFromRange(2500, 3500, EDGE_BPS, SPACING);
 
-        hook.configureRange(key, 2500, 3500, EDGE_BPS);
+        hook.configureRange(key, 2500, 3500, EDGE_BPS, NORMAL_FEE_PIPS);
         manager.initialize(key, initSqrt);
 
+        f.manager = address(manager);
+        f.hook = hookAddr;
+        f.router = address(swapRouter);
+        f.caller = address(caller);
+        f.buyLower = bl;
+        f.buyUpper = bu;
+        f.sellLower = sl;
+        f.sellUpper = su;
+        f.initSqrt = uint256(initSqrt);
+        f.sellLim = uint256(TickMath.getSqrtPriceAtTick(su)) + 1;
+        f.buyLim = uint256(TickMath.getSqrtPriceAtTick(bl));
+    }
+
+    function _seed(Fixture memory f, MockERC20 a, MockERC20 b) internal {
+        a.approve(f.router, type(uint256).max);
+        b.approve(f.router, type(uint256).max);
+        PoolModifyLiquidityTest liq = new PoolModifyLiquidityTest(IPoolManager(f.manager));
+        a.approve(address(liq), type(uint256).max);
+        b.approve(address(liq), type(uint256).max);
+
+        PoolKey memory key = PoolKey({
+            currency0: Currency.wrap(f.c0),
+            currency1: Currency.wrap(f.c1),
+            fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+            tickSpacing: SPACING,
+            hooks: IHooks(f.hook)
+        });
+
+        _addBands(liq, key, f.buyLower, f.buyUpper, f.sellLower, f.sellUpper);
+    }
+
+    function _addBands(
+        PoolModifyLiquidityTest liq,
+        PoolKey memory key,
+        int24 bl,
+        int24 bu,
+        int24 sl,
+        int24 su
+    ) internal {
         uint128 buyLiq = BandTicks.liquidityForAmount1(
             TickMath.getSqrtPriceAtTick(bl), TickMath.getSqrtPriceAtTick(bu), 50_000 ether
         );
@@ -98,19 +162,21 @@ contract AnvilSwapFixtures is Script {
             }),
             ""
         );
+    }
 
-        console2.log(string.concat("FIX_", label, "_manager"), address(manager));
-        console2.log(string.concat("FIX_", label, "_hook"), hookAddr);
-        console2.log(string.concat("FIX_", label, "_router"), address(swapRouter));
-        console2.log(string.concat("FIX_", label, "_caller"), address(caller));
-        console2.log(string.concat("FIX_", label, "_c0"), Currency.unwrap(c0));
-        console2.log(string.concat("FIX_", label, "_c1"), Currency.unwrap(c1));
-        console2.log(string.concat("FIX_", label, "_buyLower"), int256(bl));
-        console2.log(string.concat("FIX_", label, "_buyUpper"), int256(bu));
-        console2.log(string.concat("FIX_", label, "_sellLower"), int256(sl));
-        console2.log(string.concat("FIX_", label, "_sellUpper"), int256(su));
-        console2.log(string.concat("FIX_", label, "_initSqrt"), uint256(initSqrt));
-        console2.log(string.concat("FIX_", label, "_sellLim"), uint256(TickMath.getSqrtPriceAtTick(su)) + 1);
-        console2.log(string.concat("FIX_", label, "_buyLim"), uint256(TickMath.getSqrtPriceAtTick(bl)));
+    function _log(string memory label, Fixture memory f) internal pure {
+        console2.log(string.concat("FIX_", label, "_manager"), f.manager);
+        console2.log(string.concat("FIX_", label, "_hook"), f.hook);
+        console2.log(string.concat("FIX_", label, "_router"), f.router);
+        console2.log(string.concat("FIX_", label, "_caller"), f.caller);
+        console2.log(string.concat("FIX_", label, "_c0"), f.c0);
+        console2.log(string.concat("FIX_", label, "_c1"), f.c1);
+        console2.log(string.concat("FIX_", label, "_buyLower"), int256(f.buyLower));
+        console2.log(string.concat("FIX_", label, "_buyUpper"), int256(f.buyUpper));
+        console2.log(string.concat("FIX_", label, "_sellLower"), int256(f.sellLower));
+        console2.log(string.concat("FIX_", label, "_sellUpper"), int256(f.sellUpper));
+        console2.log(string.concat("FIX_", label, "_initSqrt"), f.initSqrt);
+        console2.log(string.concat("FIX_", label, "_sellLim"), f.sellLim);
+        console2.log(string.concat("FIX_", label, "_buyLim"), f.buyLim);
     }
 }

@@ -117,8 +117,8 @@ contract BoundaryTest is EndToEndBase {
         assertTrue(_slotTick() >= sellLower, "crossed middle from inside buy band");
     }
 
-    /// Middle ticks cannot receive LP (forbidden for add, not for swap).
-    function test_boundary_rejectLiquidityInMiddle() public {
+    /// Partial middle ranges cannot receive LP; only exact three zone spans can.
+    function test_boundary_rejectPartialMiddleLiquidity() public {
         int24 midLow = buyUpper;
         int24 midHigh = buyUpper + SPACING * 2;
         if (midHigh > sellLower) midHigh = sellLower;
@@ -132,6 +132,13 @@ contract BoundaryTest is EndToEndBase {
             }),
             ""
         );
+    }
+
+    /// Exact middle band `[buyUpper, sellLower]` is an allowed optional LP zone.
+    function test_boundary_allowsExactMidBand() public {
+        uint128 mid = _midLiq(10_000 ether);
+        _addMidBand(mid);
+        assertEq(_midPosLiq(), mid);
     }
 
     /// Without sell-band LP, buying ETH from 2550 cannot pull sell-band inventory (there is none):

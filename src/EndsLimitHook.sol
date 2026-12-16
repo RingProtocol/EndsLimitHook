@@ -4,27 +4,38 @@ pragma solidity ^0.8.26;
 import {BaseHook} from "./base/BaseHook.sol";
 import {BandTicks} from "./libraries/BandTicks.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
 /// @title EndsLimitHook
-/// @notice Admin locks one range per pool. Init price is forced to `pLow*(1+edge)` (buy/middle boundary).
-///         Users add LP only on buy or sell end bands. Swaps are allowed in both directions everywhere:
-///         empty middle makes crossing cheap; reverse-fill risk is bounded by edge width (no afterSwap remove).
-///         Hook never places LP itself.
+/// @notice Admin locks one range per dynamic-fee pool. Init price is forced to `pLow*(1+edge)`.
+///         LP ranges are the buy band, optional mid band, and sell band. Reverse fills pay a
+///         calibrated dynamic fee so their effective price lands in the opposite band.
+///         The hook never places LP and holds no funds.
 /// @dev Assumes token0 = asset, token1 = quote, human price = token1/token0.
 contract EndsLimitHook is BaseHook {
     using PoolIdLibrary for PoolKey;
     using BeforeSwapDeltaLibrary for BeforeSwapDelta;
+    using StateLibrary for IPoolManager;
+    using LPFeeLibrary for uint24;
+
+    uint24 public constant MAX_CALIBRATED_FEE_PIPS = 900_000;
 
     error NotOwner();
     error NotConfigured();
     error AlreadyConfigured();
     error RangeLocked();
     error BadInitPrice();
+    error NotDynamicFee();
+    error WrongHook();
+    error FeeTooHigh();
+    error BadNormalFee();
 
     event RangeConfigured(
         PoolId indexed id,
@@ -35,11 +46,17 @@ contract EndsLimitHook is BaseHook {
         int24 buyLower,
         int24 buyUpper,
         int24 sellLower,
-        int24 sellUpper
+        int24 sellUpper,
+        uint24 normalFeePips,
+        uint24 calibratedFeePips
     );
 
     struct BandState {
         uint160 initSqrtPriceX96;
+        uint160 buyUpperSqrt;
+        uint160 sellLowerSqrt;
+        uint24 normalFeePips;
+        uint24 calibratedFeePips;
         uint16 edgeBps;
         int24 buyLower;
         int24 buyUpper;
@@ -79,9 +96,17 @@ contract EndsLimitHook is BaseHook {
         });
     }
 
-    /// @notice Admin locks range. Must run **before** pool `initialize`.
-    /// `edgeBps` max 2%; width ≥ 5%. Init price locked to `pLow*(1+edge)`.
-    function configureRange(PoolKey calldata key, uint256 pLow, uint256 pHigh, uint16 edgeBps) external onlyOwner {
+    /// @notice Admin locks range and fees. Must run **before** pool `initialize`.
+    function configureRange(
+        PoolKey calldata key,
+        uint256 pLow,
+        uint256 pHigh,
+        uint16 edgeBps,
+        uint24 normalFeePips
+    ) external onlyOwner {
+        if (!key.fee.isDynamicFee()) revert NotDynamicFee();
+        if (address(key.hooks) != address(this)) revert WrongHook();
+
         PoolId id = key.toId();
         BandState storage s = bands[id];
         if (s.configured) revert AlreadyConfigured();
@@ -89,7 +114,15 @@ contract EndsLimitHook is BaseHook {
         (int24 buyLower, int24 buyUpper, int24 sellLower, int24 sellUpper, uint160 initSqrt) =
             BandTicks.bandsFromRange(pLow, pHigh, edgeBps, key.tickSpacing);
 
+        uint24 calFee = BandTicks.calibratedFeePips(buyLower, buyUpper, sellLower, sellUpper);
+        if (calFee > MAX_CALIBRATED_FEE_PIPS) revert FeeTooHigh();
+        if (normalFeePips >= calFee) revert BadNormalFee();
+
         s.initSqrtPriceX96 = initSqrt;
+        s.buyUpperSqrt = initSqrt;
+        s.sellLowerSqrt = TickMath.getSqrtPriceAtTick(sellLower);
+        s.normalFeePips = normalFeePips;
+        s.calibratedFeePips = calFee;
         s.edgeBps = edgeBps;
         s.buyLower = buyLower;
         s.buyUpper = buyUpper;
@@ -97,7 +130,23 @@ contract EndsLimitHook is BaseHook {
         s.sellUpper = sellUpper;
         s.configured = true;
 
-        emit RangeConfigured(id, pLow, pHigh, edgeBps, initSqrt, buyLower, buyUpper, sellLower, sellUpper);
+        _emitConfigured(id, pLow, pHigh, s);
+    }
+
+    function _emitConfigured(PoolId id, uint256 pLow, uint256 pHigh, BandState storage s) internal {
+        emit RangeConfigured(
+            id,
+            pLow,
+            pHigh,
+            s.edgeBps,
+            s.initSqrtPriceX96,
+            s.buyLower,
+            s.buyUpper,
+            s.sellLower,
+            s.sellUpper,
+            s.normalFeePips,
+            s.calibratedFeePips
+        );
     }
 
     function _beforeInitialize(address, PoolKey calldata key, uint160 sqrtPriceX96)
@@ -122,21 +171,31 @@ contract EndsLimitHook is BaseHook {
         if (!s.configured) revert NotConfigured();
 
         bool buyBand = params.tickLower == s.buyLower && params.tickUpper == s.buyUpper;
+        bool midBand = params.tickLower == s.buyUpper && params.tickUpper == s.sellLower;
         bool sellBand = params.tickLower == s.sellLower && params.tickUpper == s.sellUpper;
-        if (!buyBand && !sellBand) revert RangeLocked();
+        if (!buyBand && !midBand && !sellBand) revert RangeLocked();
 
         return this.beforeAddLiquidity.selector;
     }
 
-    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
+    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata params, bytes calldata)
         internal
         view
         override
         returns (bytes4, BeforeSwapDelta, uint24)
     {
-        // Directional gates at ends were removed: one-way rules re-deadlock after a partial fill.
-        // Geometry does the work — ends-only LP + empty middle; reverse fill ≤ edge width.
-        if (!bands[key.toId()].configured) revert NotConfigured();
-        return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
+        BandState storage s = bands[key.toId()];
+        if (!s.configured) revert NotConfigured();
+
+        (uint160 sqrtPriceX96,,,) = poolManager.getSlot0(key.toId());
+        bool calibrated = params.zeroForOne
+            ? sqrtPriceX96 > s.sellLowerSqrt
+            : sqrtPriceX96 < s.buyUpperSqrt;
+        uint24 feePips = calibrated ? s.calibratedFeePips : s.normalFeePips;
+        return (
+            this.beforeSwap.selector,
+            BeforeSwapDeltaLibrary.ZERO_DELTA,
+            feePips | LPFeeLibrary.OVERRIDE_FEE_FLAG
+        );
     }
 }
