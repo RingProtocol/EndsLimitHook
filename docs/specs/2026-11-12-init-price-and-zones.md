@@ -3,6 +3,8 @@
 Date: 2026-11-12  
 Status: implementing
 
+Fee behavior superseded by `2026-12-16-calibrated-dynamic-fee-design.md`: pool uses dynamic fee, reverse fills pay calibrated fee, and exact middle band `[buyUpper, sellLower]` is an allowed optional LP range.
+
 ## Problem
 
 1. Midpoint init `(pLow+pHigh)/2` puts the pool in the **middle**. With middle `SwapNotSupported`, **no swap can run** → price is frozen; strategy never starts.

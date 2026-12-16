@@ -2,6 +2,8 @@
 
 Date: 2026-11-12
 
+Fee behavior updated by `2026-12-16-calibrated-dynamic-fee-design.md` (see its §7, §10, §11 for calibrated-fee, boundary-flip, and JIT LP considerations).
+
 ## What flash changes
 
 v4 `unlock` + `take` lets an attacker use **uncollateralized inventory for one transaction**.  

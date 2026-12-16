@@ -17,3 +17,4 @@ One `PoolId` shares one admin range. Hook does not place LP.
 - Init price **forced** to `pLow*(1+edge)` (not free / not mid).
 - LP only on **buy or sell end bands** (not full span).
 - Middle swaps **allowed** (empty of strategy LP) so price can travel.
+- `configureRange` now takes `(key, pLow, pHigh, edgeBps, normalFeePips)` and requires a dynamic-fee pool key; exact middle band `[buyUpper, sellLower]` is also allowed. See `2026-12-16-calibrated-dynamic-fee-design.md`.
