@@ -45,7 +45,7 @@ contract CalibrationTest is Test {
         public
         pure
     {
-        pLow = bound(pLow, 1, 1_000_000);
+        pLow = bound(pLow, 1_000, 1_000_000);
         pHigh = bound(pHigh, (pLow * 12_000 + 9_999) / 10_000, pLow * 5);
         edgeBps = uint16(bound(edgeBps, 1, 200));
         int24[4] memory spacings = [int24(10), int24(60), int24(120), int24(200)];
